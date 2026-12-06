@@ -2488,3 +2488,10 @@ body #timeView > .clock-page-cards { margin-top: max(.7rem, var(--fold-gap, .6re
 @container (max-width: 26rem) {
   html:not([lang="bn"]) body .weather-pane .wx-tile-label { letter-spacing: 0; font-size: .6rem; overflow-wrap: break-word; }
 }
+
+/* patch1 fix: expanded astrolabe/other pages keep the full new ring clock design in the top bar */
+body.astro-expanded .topbar-clock .analog-clock.ring-clock { --rc-top: clamp(8.5rem, 19vh, 11.5rem); height: var(--rc-top); width: calc(var(--rc-top) * 1.7); border-radius: 1rem; }
+body.astro-expanded .topbar-clock .ring-clock #clockCentre { display: revert; }
+body.astro-expanded .topbar-clock .ring-clock .rc-label,
+body.astro-expanded .topbar-clock .ring-clock .rc-leader { display: revert; }
+body.astro-expanded .topbar-clock:has(.ring-clock) .clock-readout { display: none; }
