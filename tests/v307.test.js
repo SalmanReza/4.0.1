@@ -104,7 +104,8 @@ test('F ring: widths, square ends, fixed 9° gaps, full ring = one circle, no sw
   for (let i = 0; i < 5; i++) { assert.ok(Math.abs((segs[(i + 1) % 5].a0 - segs[i].a1 + 360) % 360 - 9) < 1e-9); }
   const flags = { fard: [true, false, false, false, false], sunnah: [true, true, true, true, true], nafl: [true, false, false, false], voluntary: [true, false, false] };
   const svg = figureSvg(flags, { sweep: new Set(['fard:0']), closing: new Set(['sunnah']) });
-  assert.doesNotMatch(svg, /sweep|closing|filter|pathLength|dasharray/);
+  // [patch1 v4.1.0] the only dash pattern is the Hillah stripes (class pf-stripe); no sweep, closing, filter or pathLength
+  assert.doesNotMatch(svg.replace(/<(path|circle) class="pf-stripe"[^>]*\/>/g, ''), /sweep|closing|filter|pathLength|dasharray/);
   assert.match(svg, /<g class="pf-ring sunnah closed"[^>]*><circle class="pf-seg sunnah done"/, 'a full ring is one circle');
   assert.match(svg, /class="pf-edge nafl"/);
   const layout = figureLayout(false);

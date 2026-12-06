@@ -13,15 +13,15 @@ const fixture = JSON.parse(readText('./fixtures/open-meteo-dhaka-2026-12-06.json
 const THEMES = [...app.matchAll(/\['([^']+)', '(dark|light)', '(#[0-9a-f]{6})', '(#[0-9a-f]{6})', '(#[0-9a-f]{6})'\]/g)].map(m => [m[1], m[2], m[3], m[4], m[5]]);
 const at = (h, m = 0, s = 0) => new Date(2026, 11, 6, h, m, s);
 
-test('clock: three live rings fill from 12 o\'clock — hour inside, minute, second outside; even widths', () => {
-  assert.ok(RC.RINGS.hour < RC.RINGS.minute && RC.RINGS.minute < RC.RINGS.second && RC.RINGS.second < RC.RP);
-  assert.equal(RC.RINGS.minute - RC.RINGS.hour, RC.RINGS.second - RC.RINGS.minute);
+test('clock: three live rings fill from 12 o\'clock — [changed in patch1 v4.1.0] hour outside, minute, second inside; even widths', () => {
+  assert.ok(RC.RINGS.second < RC.RINGS.minute && RC.RINGS.minute < RC.RINGS.hour && RC.RINGS.hour < RC.RP);
+  assert.equal(RC.RINGS.hour - RC.RINGS.minute, RC.RINGS.minute - RC.RINGS.second);
   const a = ringAngles(at(19, 30, 10));
   assert.ok(Math.abs(a.hour - 225.083) < 0.01 && Math.abs(a.minute - 181) < 0.01 && Math.abs(a.second - 60) < 0.01);
   const f = ringFrame(at(3, 0, 0));
   assert.equal(Math.round(f.hour.tip.x), Math.round(RC.C + RC.RINGS.hour));
   assert.match(f.hour.d, /^M/);
-  assert.equal(ringFrame(at(12, 0, 0)).second.d, ''); // nothing to draw at 0
+  assert.equal(ringFrame(at(12, 0, 0)).minute.d, ''); // nothing to draw at 0 [changed in patch1 v4.1.0: the second is a dot with a trail]
   const dial = dialMarkup();
   assert.equal((dial.match(/class="rc-mark"/g) || []).length, 4); // marks at 12, 3, 6, 9
   assert.doesNotMatch(dial, /<text/); // no numerals
@@ -141,7 +141,10 @@ test('weather: words and numbers in English and Bangla', () => {
   assert.equal(weatherText(0, 'bn', false), 'পরিষ্কার রাত');
   assert.equal(weatherText(63, 'bn'), 'বৃষ্টি');
   assert.equal(weatherKind(95), 'thunder');
-  assert.equal(fmtTemp(22.2, 'bn'), '২২°');
+  assert.equal(fmtTemp(22.2, 'bn'), '২২°সে'); // [changed in patch1 v4.1.0: every temperature carries its unit]
+  assert.equal(fmtTemp(22.2, 'en'), '22°C');
+  assert.equal(fmtTemp(22.2, 'en', 'f'), '72°F');
+  assert.equal(fmtTemp(22.2, 'bn', 'f'), '৭২°ফা');
   assert.equal(updatedText(2, 'en'), 'Updated 2 min ago');
   assert.equal(updatedText(2, 'bn'), '২ মিনিট আগে হালনাগাদ');
   assert.equal(updatedText(0, 'en'), 'Updated just now');

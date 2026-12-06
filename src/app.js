@@ -33,15 +33,15 @@ import { AV, defsMarkup, materMarkup, plateMarkup, reteMarkup, ruleMarkup, sunMa
 import { DialPhysics } from './dial-physics.js';
 import { RC, dialMarkup as ringDialMarkup, ringsMarkup, ringFrame, defsMarkup as ringDefsMarkup, rollingRing, layoutLabels, prayerRingMarkup } from './ring-clock.js'; // v4.1.0 replaces the Swiss dial (clock-dial.js)
 import { clockPalette, astroPalette, mix as mixColour } from './theme-contrast.js';
-import { SI, siDefs, siRingsMarkup, siPlateMarkup, siReteMarkup, siRuleMarkup, siPivotMarkup, siPlanetMarkup, siOverlayMarkup, siSunMarkup, siMoonMarkup, siMiniMoon, liveRingMarkup, cornerGaugePath, compassPoint, CON_STARS, CONSTELLATIONS } from './sky-instrument.js'; // v4.1.0 astrolabe (Sky display + design 2 rings)
+import { SI, siDefs, siRingsMarkup, siPlateMarkup, siReteMarkup, siRuleMarkup, siPivotMarkup, siPlanetMarkup, siOverlayMarkup, siSunMarkup, siMoonMarkup, siMiniMoon, liveRingMarkup, dayRingFrame, cornerGaugePath, compassPoint, CON_STARS, CONSTELLATIONS } from './sky-instrument.js'; // v4.1.0 astrolabe (Sky display + design 2 rings)
 import { PLANETS, planetEquatorial, altAzOf, nextCrossing } from './planets.js';
-import { weatherUrl, normalizeWeather, cacheMatches, weatherNow, next24, weatherKind, weatherText, weatherIcon, fmtNum, fmtTemp, updatedText, REFRESH_MS, CACHE_KEY as WEATHER_CACHE_KEY } from './weather.js';
+import { weatherUrl, normalizeWeather, cacheMatches, weatherNow, next24, weatherKind, weatherText, weatherIcon, fmtNum, fmtTemp, sanitizeTempUnit, updatedText, REFRESH_MS, CACHE_KEY as WEATHER_CACHE_KEY } from './weather.js';
 import { sanitizePrefReminders, defaultPrefReminders, dueReminders, pruneSent, reminderText, supportedKeys, PREF_DEFAULT_MINUTES } from './preferred-reminders.js';
 import { tickPlan, validateExtraRakahs, toggleTick, applyExtra, allowsExtraInput, normalizeTicks, TICK_LIMIT, tickAllowed, extraErrorText as extraErrorMessage, isWitr, tickLabels, qiyamBreakdown, inTahajjudTime, qiyamRecordInTahajjud } from './voluntary-ticks.js';
 import { sanitizeVoluntarySeconds, VOLUNTARY_SECONDS_DEFAULT } from './voluntary-rewards.js';
 import { migrateHistory } from './history-migrate.js';
 import { sunPosition as approxSunPosition, moonPosition as approxMoonPosition, moonPhase as approxMoonPhase, phaseName, moonPass as approxMoonPass, sunIntensity, moonLitPath } from './sky.js';
-import { loadBundledKernel, ephemerisReady, preciseSunPosition, preciseMoonPosition, preciseMoonPhase, preciseMoonPass, crescentHijriOfDay, crescentMonthLength, dayNumberOfLocalDate } from './moon-engine.js';
+import { loadBundledKernel, KERNEL_SHA256, preciseSunTimes, crescentChainSnapshot, seedCrescentChain, ephemerisReady, preciseSunPosition, preciseMoonPosition, preciseMoonPhase, preciseMoonPass, crescentHijriOfDay, crescentMonthLength, dayNumberOfLocalDate } from './moon-engine.js';
 import tzlookup from './vendor/tz-lookup.js';
 import { planJuz, todaysPortion, readStore, setRead, isRead, readCount, behindList, clearLegacyReading, yearReadCount, storedYears, planProgressLine, behindLine, yearLine, sanitizeReadingBackup, mergeReading, writeStore, PLAN_TEXT } from './reading-plan.js';
 import { platePoint, plateRadiusOf, bodyRadii, createGlide, BRIGHT_STARS, localSiderealDegrees } from './astrolabe.js';
@@ -142,6 +142,7 @@ const DEFAULTS = {
   profile: { ...DEFAULT_PROFILE },
   // 24-hour (default, as before) or 12-hour, applied everywhere a time is shown.
   clock: DEFAULT_CLOCK_FORMAT,
+  tempUnit: 'c', // [patch1 v4.1.0] weather temperatures in Celsius (default) or Fahrenheit
   // Interface font id (see src/ui-fonts.js); 'system' is the unchanged v1.3.0 look.
   // v3.0.5: one font setting for all 20 fonts (replaces uiFont + enFont).
   font: DEFAULT_FONT,
@@ -196,6 +197,7 @@ const state = {
   tickSound: saved.tickSound !== false,
   profile: sanitizeProfile(saved.profile),
   clock: sanitizeClockFormat(saved.clock),
+  tempUnit: sanitizeTempUnit(saved.tempUnit),
   // v3.0.5: one font; older saves migrate from the two pickers (Bangla choice in Bangla, English choice in English)
   font: migrateFont(saved),
   astro: sanitizeAstro(saved.astro)
@@ -611,6 +613,7 @@ async function refreshTown(force = false) {
     currentTown = null;
   }
   paintCoordinatePlate();
+  try { renderWeather(true); } catch { /* weather card not built yet */ } // [patch1 v4.1.0] the weather card shows the same place line
   return currentTown;
 }
 function localizeDigits(value) { return String(value).replace(/[0-9]/g, digit => '০১২৩৪৫৬৭৮৯'[Number(digit)]); }
@@ -713,6 +716,8 @@ function setLanguage() {
   const mark = $('copyrightMark');
   if (mark) mark.textContent = copyrightText(lang());
   paintVersionLabel();
+  // [patch1 v4.1.0] one language change redraws the weather (card and expanded) and the clock at once
+  try { renderWeather(true); paintClockTicks(); } catch { /* first paint: the weather card and clock are not built yet */ }
 }
 
 const shiaMode = () => isShiaProfile(state.profile);
@@ -756,17 +761,26 @@ function crescentHijri(date) {
   if (!ephemerisReady() || !hasLocation()) return null;
   try { return crescentHijriOfDay(dayNumberOfLocalDate(date), state.lat, state.lon); } catch { return null; }
 }
+/* [patch1 v4.1.0] boot speed: one Umm al-Qura formatter (building it took ~1 ms per call) and the answer kept per date */
+let ummAlQuraFormatter = null;
+const ummAlQuraMemo = new Map();
 function ummAlQuraParts(date) {
+  const memoKey = date instanceof Date ? date.getTime() : NaN;
+  if (ummAlQuraMemo.has(memoKey)) { const hit = ummAlQuraMemo.get(memoKey); return hit && { ...hit }; }
+  let out = null;
   try {
-    const parts = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', {
+    ummAlQuraFormatter ||= new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', {
       year: 'numeric', month: 'numeric', day: 'numeric'
-    }).formatToParts(date);
-    return {
+    });
+    const parts = ummAlQuraFormatter.formatToParts(date);
+    out = {
       day: Number(parts.find(part => part.type === 'day')?.value),
       month: Number(parts.find(part => part.type === 'month')?.value),
       year: Number(parts.find(part => part.type === 'year')?.value)
     };
-  } catch { return null; }
+  } catch { out = null; }
+  if (Number.isFinite(memoKey)) { if (ummAlQuraMemo.size > 2000) ummAlQuraMemo.clear(); ummAlQuraMemo.set(memoKey, out); }
+  return out && { ...out };
 }
 function hijriParts(date) {
   const shifted = addDays(date, hijriShift());
@@ -838,13 +852,39 @@ function moonPass(now, latitude, longitude) {
 
 /* v3.0.6 (L, I): the JPL DE442S kernel is a file inside the app (public/ephemeris). It is read from the
    app's own files in the background after the first screen (src/moon-engine.js); nothing is fetched from the internet. */
+/* [patch1 v4.1.0] boot speed: the location's chain of Hijri month starts (a fixed result of the kernel and the location)
+   is kept on this device, so later starts do not recompute about a hundred crescent evenings before the first precise
+   date. Keyed by the kernel's SHA-256 and the location; anything else is ignored and recomputed. */
+const CRESCENT_CACHE_KEY = 'prayer-times-crescent-chain';
+function crescentCacheId() { return `v1|${KERNEL_SHA256}|${Number(state.lat).toFixed(4)},${Number(state.lon).toFixed(4)}`; }
+function seedCrescentFromDevice() {
+  if (!hasLocation()) return;
+  try {
+    const saved = JSON.parse(localStorage.getItem(CRESCENT_CACHE_KEY) || 'null');
+    if (saved && saved.id === crescentCacheId() && Array.isArray(saved.chain)) seedCrescentChain(state.lat, state.lon, saved.chain);
+  } catch { /* recomputed */ }
+}
+function saveCrescentToDevice() {
+  if (!hasLocation() || !ephemerisReady()) return;
+  try {
+    const chain = crescentChainSnapshot(state.lat, state.lon);
+    if (!chain || !chain.length) return;
+    const saved = JSON.parse(localStorage.getItem(CRESCENT_CACHE_KEY) || 'null');
+    if (saved && saved.id === crescentCacheId() && Array.isArray(saved.chain) && saved.chain.length >= chain.length) return;
+    localStorage.setItem(CRESCENT_CACHE_KEY, JSON.stringify({ id: crescentCacheId(), chain }));
+  } catch { /* storage full: recomputed next time */ }
+}
 function onEphemerisReady() {
   if (!ephemerisReady()) return;
+  seedCrescentFromDevice();
+  const idle = window.requestIdleCallback || (fn => setTimeout(fn, 1500));
+  idle(() => saveCrescentToDevice());
   moonPassCache.clear();
   lastSkyKey = '';
   clockDateStamp = '';
   render();
   updateSky(true);
+  try { siState.key = ''; renderWeather(true); } catch { /* [patch1 v4.1.0] planets and weather sunrise/sunset move to the kernel */ }
   renderReadingSettings();
   checkNotifications();
   updateTrayTooltip();
@@ -1064,11 +1104,43 @@ function renderEclipse() {
   card.hidden = !hit;
   if (!hit) return;
   const bn = lang() === 'bn';
+  if (!hit.approximate) { card.innerHTML = preciseEclipseHtml(hit, bn); return; } // [patch1 v4.1.0] from the kernel
   const name = hit.kind === 'solar' ? (bn ? 'সূর্যগ্রহণ' : 'Solar eclipse') : (bn ? 'চন্দ্রগ্রহণ' : 'Lunar eclipse');
   const note = bn
     ? 'আনুমানিক হিসাব, পঞ্জিকার সঙ্গে মেলানো হয়নি। ইবাদতের আগে একটি নির্ভরযোগ্য সূত্র দেখে নিন।'
     : 'Approximate only. Not checked against an almanac. Confirm with a published source before worship.';
   card.innerHTML = `<strong>${escapeHtml(name)}</strong><span>${escapeHtml(fmt(hit.at))} · ${escapeHtml(note)}</span>`;
+}
+
+/* [patch1 v4.1.0] Eclipse card text from the kernel: what kind, when it is seen from here, greatest eclipse, how much. */
+function preciseEclipseHtml(hit, bn) {
+  const n = v => (bn ? localizeDigits(v) : v);
+  const span = (a, b) => `${fmt(a)}–${fmt(b)}`;
+  let name, when, size, extra = '';
+  if (hit.kind === 'solar') {
+    const type = { partial: ['Partial solar eclipse', 'আংশিক সূর্যগ্রহণ'], annular: ['Annular solar eclipse', 'বলয়গ্রাস সূর্যগ্রহণ'], total: ['Total solar eclipse', 'পূর্ণ সূর্যগ্রহণ'] }[hit.type] || ['Solar eclipse', 'সূর্যগ্রহণ'];
+    name = type[bn ? 1 : 0];
+    when = bn ? `এখান থেকে দেখা যাবে ${span(hit.start, hit.end)}, সর্বোচ্চ ${fmt(hit.peak)}` : `Seen from here ${span(hit.start, hit.end)}, greatest at ${fmt(hit.peak)}`;
+    const pct = Math.max(1, Math.round(hit.obscuration * 100));
+    size = bn ? `সূর্যের ${n(pct)}% ঢাকা পড়বে` : `${pct}% of the Sun covered`;
+    if (hit.sunriseCut) extra += bn ? ' · সূর্যোদয়ের সময়ই গ্রহণ চলতে থাকবে' : ' · already under way at sunrise';
+    if (hit.sunsetCut) extra += bn ? ' · সূর্যাস্তের পরও চলবে' : ' · still under way at sunset';
+  } else {
+    const type = { penumbral: ['Penumbral lunar eclipse', 'উপচ্ছায়া চন্দ্রগ্রহণ'], partial: ['Partial lunar eclipse', 'আংশিক চন্দ্রগ্রহণ'], total: ['Total lunar eclipse', 'পূর্ণ চন্দ্রগ্রহণ'] }[hit.type] || ['Lunar eclipse', 'চন্দ্রগ্রহণ'];
+    name = type[bn ? 1 : 0];
+    if (hit.type === 'penumbral') {
+      when = bn ? `${span(hit.start, hit.end)}, সর্বোচ্চ ${fmt(hit.peak)}` : `${span(hit.start, hit.end)}, greatest at ${fmt(hit.peak)}`;
+      size = bn ? 'চাঁদ শুধু সামান্য ম্লান হয়, প্রায়ই চোখে পড়ে না' : 'the Moon only dims slightly, often hard to notice';
+    } else {
+      const total = hit.totalStart && hit.totalEnd ? (bn ? ` (পূর্ণগ্রাস ${span(hit.totalStart, hit.totalEnd)})` : ` (total ${span(hit.totalStart, hit.totalEnd)})`) : '';
+      when = bn ? `পৃথিবীর প্রচ্ছায়ায় ${span(hit.umbralStart, hit.umbralEnd)}${total}, সর্বোচ্চ ${fmt(hit.peak)}` : `In the Earth's shadow ${span(hit.umbralStart, hit.umbralEnd)}${total}, greatest at ${fmt(hit.peak)}`;
+      size = bn ? `মাত্রা ${n(hit.magnitude.toFixed(2))}` : `magnitude ${hit.magnitude.toFixed(2)}`;
+    }
+    if (hit.visibleFrom > hit.start) extra += bn ? ` · এখানে চাঁদ ওঠে ${fmt(hit.visibleFrom)}` : ` · the Moon rises here at ${fmt(hit.visibleFrom)}`;
+    if (hit.visibleTo < hit.end) extra += bn ? ` · চাঁদ অস্ত যায় ${fmt(hit.visibleTo)}` : ` · the Moon sets here at ${fmt(hit.visibleTo)}`;
+  }
+  const note = bn ? 'নাসা জেপিএলের DE442S দিয়ে এই ডিভাইসেই হিসাব করা, এক-দুই মিনিটের মধ্যে নির্ভুল; মেঘ থাকলে দেখা না-ও যেতে পারে।' : 'Computed on this device from NASA JPL DE442S, to within a minute or two; clouds may hide it.';
+  return `<strong>${escapeHtml(name)}</strong><span>${escapeHtml(`${when} · ${size}${extra}`)} · ${escapeHtml(note)}</span>`;
 }
 
 function getAllFardForDate(date) {
@@ -1388,6 +1460,25 @@ Object.assign(BN_TEXT, {
   'Untick Dhuhr to choose Jumu’ah instead':'জুমা বেছে নিতে আগে যোহর আনটিক করুন',
   '2 Jumu’ah':'২ জুমা',
   '4 Dhuhr':'৪ যোহর'
+});
+/* [patch1 v4.1.0] Bangla for the strings that were still English in Bangla mode (location page, reward notes, labels). */
+Object.assign(BN_TEXT, {
+  'Use a Google Maps share link, enter a city and country, or enter coordinates manually. No login or automatic location detection is used.':'Google Maps-এর শেয়ার লিংক দিন, শহর ও দেশের নাম লিখুন, অথবা নিজে স্থানাঙ্ক লিখুন। কোনো লগইন বা স্বয়ংক্রিয় অবস্থান শনাক্তকরণ ব্যবহার করা হয় না।',
+  'City':'শহর',
+  'Country':'দেশ',
+  'City and country are looked up offline from the bundled gazetteer and fill the coordinates and time zone.':'শহর ও দেশের নাম (ইংরেজি বানানে) অ্যাপে রাখা স্থাননাম-তালিকা থেকে অফলাইনে খোঁজা হয়, আর তা থেকে স্থানাঙ্ক ও সময় অঞ্চল পূরণ হয়।',
+  'e.g. Dhaka':'যেমন: Dhaka',
+  'e.g. Bangladesh':'যেমন: Bangladesh',
+  'When this is on, a short line written from the prayer you just completed appears after you click Mark Complete. The Blessed Reminder is unchanged.':'এটি চালু থাকলে “সম্পন্ন করুন” চাপার পর সদ্য আদায় করা নামাজ নিয়ে লেখা একটি ছোট লাইন দেখা যায়। “একটি বরকতময় স্মরণ” আগের মতোই থাকে।',
+  'How long the reward line stays after Mark Complete. Whole seconds from 1 to 120.':'“সম্পন্ন করুন” চাপার পর পুরস্কারের লাইনটি কতক্ষণ থাকবে। ১ থেকে ১২০ পর্যন্ত পূর্ণ সেকেন্ড।',
+  'PRAYER':'নামাজ',
+  "Today's portion":'আজকের অংশ',
+  'Close':'বন্ধ করুন',
+  'Open the expanded clock and weather page':'ঘড়ি ও আবহাওয়ার বড় পাতা খুলুন',
+  'Weather':'আবহাওয়া',
+  'Temperature unit':'তাপমাত্রার একক',
+  'Celsius (°C)':'সেলসিয়াস (°সে)',
+  'Fahrenheit (°F)':'ফারেনহাইট (°ফা)'
 });
 
 
@@ -1832,6 +1923,30 @@ function noteLate(record, id, event, ticked, now = Date.now()) {
 
 
 
+/* [patch1 v4.1.0] Which window of a prayer its card and countdown show (every prayer: the five, voluntary, seasonal):
+   the window open now — even one that opened the previous day and runs past midnight (Isha, Qiyam al-Layl, Witr,
+   Tahajjud, Tarawih) — unless it is already marked complete; then, and after a window ends, the next occurrence.
+   Undo makes the open window count again. Comes only from the saved record and the clock, so it survives a restart. */
+function prayerWindowOn(kind, key, day) {
+  const t = getTimes(day), n = getTimes(addDays(day, 1));
+  if (!t || !n) return null;
+  return (kind === 'fard' ? getFardEvents(day, t, n) : getVoluntaryEvents(day, t, n)).find(ev => ev.key === key) || null;
+}
+function prayerWindowDone(ev) {
+  const rec = dayRecord(ev.date, false);
+  return ev.kind === 'fard' ? fardSlotDone(rec.fard, ev.key, ev.date) : !!rec.voluntary?.[ev.key];
+}
+function shownPrayerWindow(kind, key, now = new Date()) {
+  const today = startOfDay(now);
+  for (let o = -1; o <= 2; o++) {
+    const ev = prayerWindowOn(kind, key, addDays(today, o));
+    if (!ev || now >= ev.end) continue;
+    if (now >= ev.start && prayerWindowDone(ev)) continue;
+    return ev;
+  }
+  return null;
+}
+let carriedRefreshAt = 0;
 function renderFard(times) {
   const grid = $('prayerGrid');
   grid.innerHTML = '';
@@ -1841,12 +1956,14 @@ function renderFard(times) {
   const active = today ? getActiveEvents().find(event => event.kind === 'fard' && dateKey(event.date) === dateKey(selectedDate))?.key : null;
   for (const prayer of FARD) {
     const card = document.createElement('article');
-    const done = fardSlotDone(record.fard, prayer.key, selectedDate);
+    const shown = today ? shownPrayerWindow('fard', prayer.key) : null; // [patch1 v4.1.0]
+    const carried = shown && dateKey(shown.date) < dateKey(selectedDate) ? shown : null;
+    const done = carried ? fardSlotDone(dayRecord(carried.date, false).fard, prayer.key, carried.date) : fardSlotDone(record.fard, prayer.key, selectedDate);
     const guidance = prayer.key === 'dhuhr' && selectedDate.getDay() === 5 ? PRAYER_GUIDANCE.jumuah : PRAYER_GUIDANCE[prayer.key];
-    card.className = `prayer-card card-obligatory${done ? ' done' : ''}${active === prayer.key ? ' active' : ''}`;
+    card.className = `prayer-card card-obligatory${done ? ' done' : ''}${active === prayer.key || carried ? ' active' : ''}`;
     // v3.0.10 item 5: Home section cards show only the name, the time window and the time remaining.
     const fardEvents = getFardEvents(selectedDate, times, getTimes(addDays(selectedDate, 1)));
-    const ev = fardEvents.find(item => item.key === prayer.key);
+    const ev = shown || fardEvents.find(item => item.key === prayer.key);
     const windowText = ev ? `${fmt(ev.start)} – ${fmt(ev.end)}` : fmt(times[prayer.key]);
     const name = isFridayDhuhr(prayer.key, selectedDate) ? slotName(prayer.key, selectedDate) : text(prayer);
     card.classList.add('is-slim');
@@ -1869,8 +1986,12 @@ function renderFard(times) {
 function updateCardCountdowns(now = new Date()) {
   const today = startOfDay(now);
   const events = dateKey(selectedDate) === dateKey(today) ? getFardEvents(today) : [];
+  const isToday = dateKey(selectedDate) === dateKey(today);
+  let ended = false; // [patch1 v4.1.0] the window a card shows has changed (ended, completed, undone): redraw the cards
   document.querySelectorAll('.prayer-eta[data-eta]').forEach(el => {
-    const event = events.find(item => item.key === el.dataset.eta);
+    const shown = isToday ? shownPrayerWindow('fard', el.dataset.eta, now) : null;
+    if (shown && el.dataset.start && Number(el.dataset.start) !== shown.start.getTime()) ended = true;
+    const event = shown || events.find(item => item.key === el.dataset.eta);
     const result = event ? cardCountdown({ now, start: event.start, end: event.end, lang: lang() }) : { kind: 'passed', text: '' };
     if (event) { el.dataset.start = String(event.start.getTime()); el.dataset.end = String(event.end.getTime()); el.dataset.key = event.key; el.dataset.kind = 'fard'; el.dataset.date = dateKey(event.date); }
     if (el.dataset.etaText !== result.text) { el.dataset.etaText = result.text; setDigits(el, result.text); }
@@ -1883,6 +2004,7 @@ function updateCardCountdowns(now = new Date()) {
   // countdown as the five obligatory cards: no seconds and no separate expansion.
   document.querySelectorAll('.prayer-eta[data-compact-eta]').forEach(el => {
     const start = Number(el.dataset.start), end = Number(el.dataset.end);
+    if (dateKey(selectedDate) === dateKey(now)) { const sh = shownPrayerWindow('voluntary', el.dataset.key, now); if (sh && sh.start.getTime() !== start) ended = true; } // [patch1 v4.1.0]
     const result = cardCountdown({ now, start, end, lang: lang() });
     if (el.dataset.etaText !== result.text) { el.dataset.etaText = result.text; setDigits(el, result.text); }
     el.hidden = !result.text;
@@ -1890,6 +2012,8 @@ function updateCardCountdowns(now = new Date()) {
     const pref = preferredWindow(el.dataset.key, new Date(start), new Date(end), state.profile.school, { eid: el.dataset.eid || '' });
     el.classList.toggle('is-best', !!(pref && now >= pref.start && now < pref.end));
   });
+  // [patch1 v4.1.0] a card was showing yesterday's window and it has just ended: redraw so it moves to the next one
+  if (ended && Date.now() - carriedRefreshAt > 5000) { carriedRefreshAt = Date.now(); window.setTimeout(() => { try { render(); } catch { /* next tick */ } }, 0); }
 }
 
 function renderVoluntary(date, times) {
@@ -1901,10 +2025,18 @@ function renderVoluntary(date, times) {
     const now = new Date();
     events = events.filter(event => {
       if (!['eid_prayer', 'tarawih'].includes(event.key)) return true;
-      const ctx = lockContext(date);
+      const ctx = lockContext(event.date || date);
       const lock = lockInstant({ kind: 'voluntary', key: event.key }, ctx.events, ctx.nextFajr);
       return recordingOpen(event.start, event.end, lock?.at, now);
     });
+  }
+  if (dateKey(date) === dateKey(new Date())) { // [patch1 v4.1.0] each card shows its open (or next) window, see shownPrayerWindow
+    const now = new Date();
+    const keep = ev => { if (!['eid_prayer', 'tarawih'].includes(ev.key)) return true; const ctx = lockContext(ev.date); const lock = lockInstant({ kind: 'voluntary', key: ev.key }, ctx.events, ctx.nextFajr); return recordingOpen(ev.start, ev.end, lock?.at, now); };
+    events = events.map(ev => { const sh = shownPrayerWindow('voluntary', ev.key, now); return sh && (sh.date.getTime() >= ev.date.getTime() || keep(sh)) ? sh : ev; });
+    // a seasonal window still open from yesterday (Tarawih after midnight) that today does not have
+    const y = addDays(startOfDay(now), -1);
+    for (const ev of getVoluntaryEvents(y, getTimes(y), getTimes(startOfDay(now)))) if (!events.some(e => e.key === ev.key) && now >= ev.start && now < ev.end && !prayerWindowDone(ev) && keep(ev)) events.push(ev);
   }
   $('voluntaryCount').textContent = lang() === 'bn' ? `${localizeDigits(events.length)}টি ইভেন্ট` : `${events.length} ${events.length === 1 ? 'event' : 'events'}`;
   if (!events.length) {
@@ -1916,7 +2048,7 @@ function renderVoluntary(date, times) {
   const rowHtml = (event, done) => {
     const kind = DATE_SPECIFIC_VOLUNTARY.includes(event.key) ? 'card-special' : 'card-daily';
     const eid = event.eid ? ` data-eid="${event.eid}"` : '';
-    return `<div class="voluntary-summary-main"><h3 class="prayer-name-button">${escapeHtml(prayerName(event.key))}</h3><small>${escapeHtml(fmt(event.start))} – ${escapeHtml(fmt(event.end))}</small></div><div class="prayer-eta voluntary-eta" data-compact-eta="true" data-kind="voluntary" data-key="${event.key}" data-date="${dateKey(date)}" data-start="${event.start.getTime()}" data-end="${event.end.getTime()}"${eid} hidden></div>`;
+    return `<div class="voluntary-summary-main"><h3 class="prayer-name-button">${escapeHtml(prayerName(event.key))}</h3><small>${escapeHtml(fmt(event.start))} – ${escapeHtml(fmt(event.end))}</small></div><div class="prayer-eta voluntary-eta" data-compact-eta="true" data-kind="voluntary" data-key="${event.key}" data-date="${dateKey(event.date || date)}" data-start="${event.start.getTime()}" data-end="${event.end.getTime()}"${eid} hidden></div>`;
   };
   // Date-specific prayers (Eid, Tarawih) share one carousel card so every one
   // that applies can be paged through; daily voluntary prayers stay as before.
@@ -1926,12 +2058,12 @@ function renderVoluntary(date, times) {
     holder.className = 'voluntary-carousel';
     list.append(holder);
     renderCarousel(holder, `voluntary-date-specific:${dateKey(date)}`, dateSpecific.map(event => {
-      const done = !!record.voluntary?.[event.key];
+      const done = !!(event.date && dateKey(event.date) !== dateKey(date) ? dayRecord(event.date, false) : record).voluntary?.[event.key]; // [patch1 v4.1.0] a carried window's own day
       return { key: event.key, html: `<article class="voluntary-item card-special is-slim${done ? ' done' : ''}" data-card-info="${event.key}" tabindex="0" role="link">${rowHtml(event, done)}</article>` };
     }), 'Date-specific prayers');
   }
   for (const event of events.filter(item => !DATE_SPECIFIC_VOLUNTARY.includes(item.key))) {
-    const done = !!record.voluntary?.[event.key];
+    const done = !!(event.date && dateKey(event.date) !== dateKey(date) ? dayRecord(event.date, false) : record).voluntary?.[event.key]; // [patch1 v4.1.0]
     const row = document.createElement('article');
     row.className = `voluntary-item card-daily is-slim${done ? ' done' : ''}`;
     row.tabIndex = 0;
@@ -3614,7 +3746,27 @@ function openEventCountdown(dataset) {
     friday: key === 'dhuhr' && new Date(start).getDay() === 5,
     description: 'Time remaining in this available prayer period.'
   };
+  countdownState.origin = { start: countdownState.start, end: countdownState.end, date: countdownState.date }; // [patch1 v4.1.0]
   openCountdownView();
+}
+/* [patch1 v4.1.0] The countdown page follows the same rule as the cards: while the window it was opened for is open and
+   marked complete it counts down to the next occurrence; Undo brings the open window back. */
+function followCountdownWindow(now) {
+  const cs = countdownState;
+  if (!cs?.origin || !['fard', 'voluntary'].includes(cs.kind)) return;
+  const t = now.getTime();
+  if (t < cs.origin.start.getTime() || t >= cs.origin.end.getTime()) return;
+  const day = new Date(`${cs.origin.date}T00:00:00`);
+  const open = prayerWindowOn(cs.kind, cs.key, day);
+  if (!open) return;
+  let target = open;
+  if (prayerWindowDone(open)) target = prayerWindowOn(cs.kind, cs.key, addDays(day, 1)) || open;
+  if (target.start.getTime() === cs.start.getTime()) return;
+  cs.start = target.start; cs.end = target.end; cs.date = dateKey(target.date);
+  cs.title = slotName(cs.key, target.start); cs.friday = cs.key === 'dhuhr' && target.start.getDay() === 5;
+  cs.followed = target !== open; // the completion card stays closed while the page shows the next window
+  if ($('countdownTitle')) $('countdownTitle').textContent = cs.title;
+  try { renderCountdownDetails(); } catch { /* next render */ }
 }
 
 function openCountdownView() {
@@ -3661,7 +3813,8 @@ function renderCountdownDetails() {
   const done = countdownState.kind === 'fard' ? fardSlotDone(record.fard, key, date) : !!record[countdownState.kind]?.[key];
   // v3.0.4 K: once Mark Complete has recorded this event, the middle card (evidence, rak‘ahs, circles and
   // Mark Complete) leaves; the countdown and Event timing close the gap. Undo (closed flag cleared) brings it back.
-  const recorded = !!record.closed?.[`${countdownState.kind}:${key}`];
+  // [patch1 v4.1.0] or the page has moved on to the next window because this one was marked complete
+  const recorded = !!record.closed?.[`${countdownState.kind}:${key}`] || !!countdownState.followed;
   const prayerCard = $('eventPrayerCard');
   if (prayerCard) prayerCard.hidden = recorded;
   rootC.closest('.page-cards')?.classList.toggle('is-recorded', recorded);
@@ -3689,6 +3842,7 @@ function renderCountdownDetails() {
 
 function updateCountdownViewLive(now = new Date()) {
   if (!countdownState || currentPage !== 'countdown') return;
+  try { followCountdownWindow(now instanceof Date ? now : new Date(now)); } catch { /* keep the window it shows */ }
   const timestamp = now instanceof Date ? now.getTime() : Number(now);
   let labelText;
   let remaining;
@@ -3703,7 +3857,16 @@ function updateCountdownViewLive(now = new Date()) {
     remaining = null;
   }
   setDigits($('countdownLarge'), remaining == null ? '—' : countdown(remaining));
-  $('countdownDescription').textContent = lang() === 'bn' ? (BN_TEXT[labelText] || labelText) : labelText;
+  // [patch1 v4.1.0] the line above the countdown says what it counts: "<Event> begins in:" / "<Event> remaining:"
+  let cdName = countdownState.title;
+  try { cdName = slotName(countdownState.key, countdownState.start) || cdName; } catch { /* keep the title */ }
+  const bnCd = lang() === 'bn';
+  const cdLabel = remaining == null
+    ? (bnCd ? (BN_TEXT[labelText] || labelText) : labelText)
+    : labelText === 'Begins in'
+      ? (bnCd ? `${cdName} শুরু হতে বাকি:` : `${cdName} begins in:`)
+      : (bnCd ? `${cdName} শেষ হতে বাকি:` : `${cdName} remaining:`);
+  $('countdownDescription').textContent = cdLabel;
   $('countdownStart').textContent = lang() === 'bn'
     ? `শুরু ${fmt(countdownState.start)} · শেষ ${fmt(countdownState.end)} · ${dayName(countdownState.start)}`
     : `Begins ${fmt(countdownState.start)} · Ends ${fmt(countdownState.end)} · ${dayName(countdownState.start)}`;
@@ -3723,7 +3886,11 @@ function updateCountdownViewLive(now = new Date()) {
       const before = phase === 'upcoming';
       const target = before ? pref.start.getTime() : pref.end.getTime();
       setDigits($('bestCountdown'), countdown(target - timestamp));
-      $('bestNote').textContent = `${before ? (lang()==='bn' ? 'উত্তম সময় শুরু হতে' : 'Preferred window begins in') : (lang()==='bn' ? 'উত্তম সময় বাকি' : 'Preferred window remaining')} · ${lang()==='bn' ? pref.bn : pref.en}`;
+      // [patch1 v4.1.0] the card's label says the state, then the countdown; no explanatory line under it
+      const bestLabel = $('bestLabel');
+      if (bestLabel) bestLabel.textContent = before ? (lang() === 'bn' ? 'উত্তম সময় শুরু হতে বাকি:' : 'Preferred time begins in:') : (lang() === 'bn' ? 'উত্তম সময় শেষ হতে বাকি:' : 'Preferred time remaining:');
+      const bestNote = $('bestNote');
+      if (bestNote) { bestNote.textContent = ''; bestNote.hidden = true; }
     }
   }
 }
@@ -4391,6 +4558,7 @@ function syncSettingsControls() {
   if (tickSound) tickSound.checked = state.tickSound !== false;
   $('tickStyleSelect').value = state.tickStyle;
   $('clockFormatSelect').value = state.clock;
+  if ($('tempUnitSelect')) $('tempUnitSelect').value = state.tempUnit;
   renderUiFontSelect();
   renderProfileSettings();
   $('compactToggle').checked = state.compact;
@@ -4802,6 +4970,23 @@ function wxDayName(ms, bn) {
   const d = new Date(ms + 12 * 3600000);
   return new Intl.DateTimeFormat(bn ? 'bn-BD' : 'en-GB', { weekday: 'short' }).format(d);
 }
+/* [patch1 v4.1.0] Today's sunrise and sunset for the weather view: from the bundled DE442S kernel (the Sun's upper limb
+   on a −0.833° horizon, as the prayer engine defines them), or from the prayer engine's own calculation until the kernel
+   has loaded. Open-Meteo's sunrise/sunset are no longer shown. */
+/* [patch1 v4.1.0] The weather panel's sunrise and sunset are the app's own: the same minute the prayer card and the clock
+   page show (never Open-Meteo's), with or without a weather cache. The kernel's airless sunrise agrees with them to well under a
+   minute (checked in tests/patch1.test.js), so it only fills in a day the prayer engine cannot give (far north/south). */
+function wxSunTimes(nowMs = Date.now()) {
+  const day = startOfDay(new Date(nowMs));
+  let times = null;
+  try { times = getTimes(day); } catch { times = null; }
+  const out = { sunrise: times?.sunrise ? times.sunrise.getTime() : null, sunset: times?.sunset ? times.sunset.getTime() : null, source: 'engine' };
+  if ((out.sunrise == null || out.sunset == null) && ephemerisReady()) {
+    const precise = preciseSunTimes(day.getTime(), state.lat, state.lon);
+    if (precise) return { sunrise: out.sunrise ?? precise.sunrise, sunset: out.sunset ?? precise.sunset, source: 'kernel' };
+  }
+  return out;
+}
 function renderWeather(force = false) {
   const pane = $('weatherPane');
   if (!pane) return;
@@ -4811,7 +4996,7 @@ function renderWeather(force = false) {
   const cache = weatherCacheHere();
   const now = Date.now();
   const view = weatherNow(cache, now, { online: isOnline() && !weather.failed, hoursAhead: big ? 0 : 6 });
-  const key = `${big}|${L}|${view.mode}|${view.ageMin}|${view.hour?.t}|${cache?.fetchedAt}|${weather.loading}|${weather.failed}|${isOnline()}|${state.clock}|${plateSecondLine()}`;
+  const key = `${big}|${L}|${view.mode}|${view.ageMin}|${view.hour?.t}|${cache?.fetchedAt}|${weather.loading}|${weather.failed}|${isOnline()}|${state.clock}|${plateSecondLine()}|${state.tempUnit}|${ephemerisReady()}`;
   if (!force && key === weather.renderKey) return;
   weather.renderKey = key;
   pane.dataset.mode = view.mode;
@@ -4826,7 +5011,9 @@ function renderWeather(force = false) {
     else if (view.reason === 'expired') note = bn ? 'সংরক্ষিত পূর্বাভাসের মেয়াদ শেষ। ইন্টারনেটে যুক্ত হলে নতুন তথ্য আসবে।' : 'The saved forecast has run out. New readings will load when you are online.';
     else note = bn ? 'এখনো কোনো পূর্বাভাস সংরক্ষিত নেই। একবার ইন্টারনেটে যুক্ত হলে পরের ৭ দিনের পূর্বাভাস অফলাইনের জন্য রাখা হবে।' : 'No forecast saved yet. Connect to the internet once and the next 7 days are kept for offline use.';
     const off = !isOnline() ? `<p class="wx-offline">${bn ? 'আপনি এখন অফলাইনে।' : 'You are offline.'}</p>` : '';
-    pane.innerHTML = `<div class="wx-head">${tag}</div><p class="wx-empty">${escapeHtml(note)}</p>${off}`;
+    // [patch1 v4.1.0] sunrise and sunset come from the app's own sky maths, so the expanded view shows them with no forecast too
+    const sunNone = big && hasLocation() ? (() => { const st = wxSunTimes(now); const tile = (label, value) => `<div class="wx-tile"><span class="wx-tile-label">${escapeHtml(label)}</span><strong class="wx-tile-value">${escapeHtml(value)}</strong></div>`; return `<div class="wx-tiles wx-tiles-sun">${tile(bn ? 'সূর্যোদয়' : 'Sunrise', st.sunrise ? fmt(new Date(st.sunrise)) : '—')}${tile(bn ? 'সূর্যাস্ত' : 'Sunset', st.sunset ? fmt(new Date(st.sunset)) : '—')}</div>`; })() : '';
+    pane.innerHTML = `<div class="wx-head">${tag}</div><p class="wx-empty">${escapeHtml(note)}</p>${off}${sunNone}`;
     return;
   }
   const n = view.now;
@@ -4837,35 +5024,36 @@ function renderWeather(force = false) {
   const cond = weatherText(n.code, L, n.day);
   const icon = weatherIcon(weatherKind(n.code), n.day);
   const tile = (label, value, cls = '') => `<div class="wx-tile${cls}"><span class="wx-tile-label">${escapeHtml(label)}</span><strong class="wx-tile-value">${escapeHtml(value)}</strong></div>`;
-  const hiLo = view.today ? `${fmtTemp(view.today.max, L)} / ${fmtTemp(view.today.min, L)}` : '—';
+  const hiLo = view.today ? `${fmtTemp(view.today.max, L, state.tempUnit)} / ${fmtTemp(view.today.min, L, state.tempUnit)}` : '—';
   const tiles = [
-    tile(bn ? 'অনুভূত' : 'Feels like', fmtTemp(n.feels, L)),
+    tile(bn ? 'অনুভূত' : 'Feels like', fmtTemp(n.feels, L, state.tempUnit)),
     tile(bn ? 'আর্দ্রতা' : 'Humidity', pct(n.rh)),
     tile(bn ? 'বাতাস' : 'Wind', n.wind == null ? '—' : `${fmtNum(n.wind, L)} ${bn ? 'কিমি/ঘ' : 'km/h'}`),
     tile(bn ? 'বৃষ্টি' : 'Rain', pct(n.pop)),
     tile(bn ? 'সর্বোচ্চ / সর্বনিম্ন' : 'High / Low', hiLo, ' wx-tile-wide')
   ].join('');
   const head = `<div class="wx-head">${tag}<span class="wx-updated">${escapeHtml(updated)}</span></div>`;
-  const main = `${place ? `<div class="wx-place">${escapeHtml(place)}</div>` : ''}<div class="wx-main"><span class="wx-temp">${escapeHtml(fmtTemp(n.temp, L))}</span><span class="wx-cond">${icon}<span class="wx-cond-text">${escapeHtml(cond)}</span></span></div>`;
+  const main = `${place ? `<div class="wx-place">${escapeHtml(place)}</div>` : ''}<div class="wx-main"><span class="wx-temp">${escapeHtml(fmtTemp(n.temp, L, state.tempUnit))}</span><span class="wx-cond">${icon}<span class="wx-cond-text">${escapeHtml(cond)}</span></span></div>`;
   if (!big) {
-    const hours = view.hours.map(h => `<li class="wx-hour"><span class="wx-hour-icon">${weatherIcon(weatherKind(h.code), h.day)}</span><strong>${escapeHtml(fmtTemp(h.temp, L))}</strong><span class="wx-hour-at">${escapeHtml(wxHour(h.t))}</span></li>`).join('');
+    const hours = view.hours.map(h => `<li class="wx-hour"><span class="wx-hour-icon">${weatherIcon(weatherKind(h.code), h.day)}</span><strong>${escapeHtml(fmtTemp(h.temp, L, state.tempUnit))}</strong><span class="wx-hour-at">${escapeHtml(wxHour(h.t))}</span></li>`).join('');
     pane.innerHTML = `${head}${main}<div class="wx-tiles">${tiles}</div><ol class="wx-hours" aria-label="${bn ? 'পরের ঘণ্টাগুলো' : 'Next hours'}">${hours}</ol>`;
     return;
   }
   // expanded: current, details, 24-hour strip, 7-day forecast (all from the same source; offline from the saved forecast)
   const today = view.today;
+  const sunT = wxSunTimes(now); // [patch1 v4.1.0] from the kernel (or the prayer engine until it loads), not Open-Meteo
   const km = v => (v == null ? '—' : `${fmtNum(v / 1000, L, v < 10000 ? 1 : 0)} ${bn ? 'কিমি' : 'km'}`);
   const details = [
-    tile(bn ? 'সূর্যোদয়' : 'Sunrise', today && Number.isFinite(today.sunrise) ? fmt(new Date(today.sunrise)) : '—'),
-    tile(bn ? 'সূর্যাস্ত' : 'Sunset', today && Number.isFinite(today.sunset) ? fmt(new Date(today.sunset)) : '—'),
+    tile(bn ? 'সূর্যোদয়' : 'Sunrise', sunT.sunrise ? fmt(new Date(sunT.sunrise)) : '—'),
+    tile(bn ? 'সূর্যাস্ত' : 'Sunset', sunT.sunset ? fmt(new Date(sunT.sunset)) : '—'),
     tile(bn ? 'ইউভি সূচক' : 'UV index', n.uv == null ? '—' : fmtNum(n.uv, L, 1) + (today?.uv != null ? (bn ? ` (সর্বোচ্চ ${fmtNum(today.uv, L, 1)})` : ` (max ${fmtNum(today.uv, L, 1)})`) : '')),
     tile(bn ? 'বায়ুচাপ' : 'Pressure', n.pressure == null ? '—' : `${fmtNum(n.pressure, L)} ${bn ? 'হেক্টোপাস্কাল' : 'hPa'}`),
     tile(bn ? 'দৃশ্যমানতা' : 'Visibility', km(n.vis)),
     tile(bn ? 'মেঘ' : 'Cloud cover', pct(n.cloud)),
     tile(bn ? 'আজ বৃষ্টির পরিমাণ' : 'Rain today', today?.precip == null ? '—' : `${fmtNum(today.precip, L, 1)} ${bn ? 'মিমি' : 'mm'}`)
   ].join('');
-  const strip = next24(cache, now).map(h => `<li class="wx-hour"><span class="wx-hour-at">${escapeHtml(wxHour(h.t))}</span><span class="wx-hour-icon">${weatherIcon(weatherKind(h.code), h.day)}</span><strong>${escapeHtml(fmtTemp(h.temp, L))}</strong><span class="wx-hour-pop">${escapeHtml(pct(h.pop))}</span></li>`).join('');
-  const days = view.days.map((d, i) => `<li class="wx-day"><span class="wx-day-name">${escapeHtml(i === 0 ? (bn ? 'আজ' : 'Today') : wxDayName(d.t, bn))}</span><span class="wx-hour-icon">${weatherIcon(weatherKind(d.code), true)}</span><span class="wx-day-cond">${escapeHtml(weatherText(d.code, L, true))}</span><strong class="wx-day-temps">${escapeHtml(fmtTemp(d.max, L))} <span>/ ${escapeHtml(fmtTemp(d.min, L))}</span></strong><span class="wx-hour-pop">${escapeHtml(pct(d.pop))}</span></li>`).join('');
+  const strip = next24(cache, now).map(h => `<li class="wx-hour"><span class="wx-hour-at">${escapeHtml(wxHour(h.t))}</span><span class="wx-hour-icon">${weatherIcon(weatherKind(h.code), h.day)}</span><strong>${escapeHtml(fmtTemp(h.temp, L, state.tempUnit))}</strong><span class="wx-hour-pop">${escapeHtml(pct(h.pop))}</span></li>`).join('');
+  const days = view.days.map((d, i) => `<li class="wx-day"><span class="wx-day-name">${escapeHtml(i === 0 ? (bn ? 'আজ' : 'Today') : wxDayName(d.t, bn))}</span><span class="wx-hour-icon">${weatherIcon(weatherKind(d.code), true)}</span><span class="wx-day-cond">${escapeHtml(weatherText(d.code, L, true))}</span><strong class="wx-day-temps">${escapeHtml(fmtTemp(d.max, L, state.tempUnit))} <span>/ ${escapeHtml(fmtTemp(d.min, L, state.tempUnit))}</span></strong><span class="wx-hour-pop">${escapeHtml(pct(d.pop))}</span></li>`).join('');
   pane.innerHTML = `<div class="wx-x-top"><section class="wx-x-now">${head}${main}<div class="wx-tiles">${tiles}</div></section><section class="wx-x-details"><div class="eyebrow">${bn ? 'বিস্তারিত' : 'DETAILS'}</div><div class="wx-tiles wx-tiles-details">${details}</div></section></div><section class="wx-x-strip"><div class="eyebrow">${bn ? 'পরের ২৪ ঘণ্টা' : 'NEXT 24 HOURS'}</div><ol class="wx-hours wx-hours-24">${strip}</ol></section><section class="wx-x-days"><div class="eyebrow">${bn ? '৭ দিনের পূর্বাভাস' : '7-DAY FORECAST'}</div><ol class="wx-days">${days}</ol></section>`;
 }
 
@@ -4935,7 +5123,7 @@ function paintRingCentre(now, view) {
   void full;
   if (rc.centreKey !== key) {
     rc.centreKey = key;
-    const inner = (RC.RINGS.hour - RC.RING_W / 2 - 12) / view.u; // px radius free inside the hour ring
+    const inner = (Math.min(...Object.values(RC.RINGS)) - RC.RING_W / 2 - 12) / view.u; // px radius free inside the innermost ring [changed in patch1 v4.1.0]
     const chordAt = yPx => 2 * Math.sqrt(Math.max(0, inner * inner - yPx * yPx));
     const comma = greg.indexOf(',');
     const weekday = comma > 0 ? greg.slice(0, comma).trim() : '';
@@ -5010,7 +5198,7 @@ function ringClockEvents(now) {
   const shown = new Set();
   const out = events.filter(e => e.start.getTime() > nowMs);
   for (const e of events) {
-    if (e.kind !== 'fard' && e.start.getTime() <= nowMs && e.end.getTime() > nowMs && !shown.has(e.key)) {
+    if (e.kind !== 'fard' && e.start.getTime() <= nowMs && e.end.getTime() > nowMs && !shown.has(e.key) && !prayerWindowDone(e)) { // [patch1 v4.1.0] not once marked complete
       shown.add(e.key);
       out.push({ ...e, start: new Date(nowMs + 60000), openUntil: e.end });
     }
@@ -5027,7 +5215,7 @@ function paintPrayerRing(now, view) {
   const data = ringClockEvents(now);
   const minute = Math.floor(now.getTime() / 60000);
   const fontKey = getComputedStyle(document.documentElement).getPropertyValue('--app-font');
-  const key = `${minute}|${view.key}|${lang()}|${data.nextKey}|${data.nextAt}|${fontKey}|${state.lat}|${state.lon}|${state.clock}`;
+  const key = `${minute}|${view.key}|${lang()}|${data.nextKey}|${data.nextAt}|${fontKey}|${state.lat}|${state.lon}|${state.clock}|${data.events.filter(e => e.openUntil).map(e => e.key).join(',')}`; // [patch1 v4.1.0] redraw on Mark Complete / Undo
   if (rc.ringKey === key) return;
   rc.ringKey = key;
   const names = {};
@@ -5063,6 +5251,10 @@ function paintAnalogClock(now = new Date(), force = false) {
     const f = frame[key];
     el.arc.setAttribute('d', f.d);
     for (const c of el.dots) { c.setAttribute('cx', f.tip.x.toFixed(1)); c.setAttribute('cy', f.tip.y.toFixed(1)); }
+    if (f.trail) { // [patch1 v4.1.0] the second's trail fades from its tail to the dot
+      rc.trailGrad ||= document.getElementById('rcSecTrail');
+      if (rc.trailGrad) for (const k of ['x1', 'y1', 'x2', 'y2']) rc.trailGrad.setAttribute(k, f.trail[k].toFixed(1));
+    }
   }
   const second = Math.floor(now.getTime() / 1000);
   if (force || second !== rc.lastSecond) {
@@ -5202,8 +5394,7 @@ function updateSkyInstrument(now, sun, moon) {
   const overlay = avEl('avOverlay');
   if (overlay) {
     for (const k of Object.keys(fr)) overlay.querySelector(`[data-gauge="${k}"]`)?.setAttribute('d', cornerGaugePath(k, fr[k]));
-    const live = overlay.querySelector('#siLive');
-    if (live) live.innerHTML = liveRingMarkup(fr);
+    paintDayRing(now); // [patch1 v4.1.0] the 24-hour time ring replaces the live arc ring
     const mini = overlay.querySelector('[data-readout-moon]');
     const mk = `${d.phase.illumination.toFixed(3)}|${d.phase.waxing}`;
     if (mini && mini.dataset.k !== mk) { mini.dataset.k = mk; mini.innerHTML = siMiniMoon(moonLitPath(d.phase.illumination, d.phase.waxing, 0, 0, 6, false), 6); }
@@ -5252,6 +5443,7 @@ function skyTipText(kind, key) {
       if (key === 'twilight') return [L('Next twilight', 'পরের গোধূলি'), kind === 'live' ? L('Live ring · through this stretch', 'সরাসরি বলয় · এই পর্বের অগ্রগতি') : L('Readout', 'পাঠ'), [twLine]];
       return [L('Live ring', 'সরাসরি বলয়'), L('Sun, Moon, Moon age, Twilight', 'সূর্য, চাঁদ, চাঁদের বয়স, গোধূলি'), [L('Each arc fills live', 'প্রতিটি বৃত্তচাপ সরাসরি ভরে ওঠে')]];
     }
+    case 'dayRing': return dayRingTip(now);
     case 'compass': return [L('Compass ring', 'দিক বলয়'), L('0–360° from north', 'উত্তর থেকে ০–৩৬০°'), [L('Long ticks every 10°, then 5° and 1°', 'বড় দাগ প্রতি ১০°, তারপর ৫° ও ১°')]];
     case 'hours': return [L('24-hour ring', '২৪ ঘণ্টার বলয়'), L('Solar time: noon at the top', 'সৌর সময়: উপরে দুপুর'), [L('The pointer follows the sun', 'কাঁটাটি সূর্যকে অনুসরণ করে'), L('Ticks every hour, 15 and 5 minutes', 'দাগ প্রতি ঘণ্টা, ১৫ ও ৫ মিনিটে')]];
     case 'pointer': { const ha = ((sun.hourAngle + 180) % 360 + 360) % 360; const m = Math.round(ha * 4); return [L('Sun pointer', 'সূর্যের কাঁটা'), L('On the 24-hour ring', '২৪ ঘণ্টার বলয়ে'), [`${L('Solar time', 'সৌর সময়')} ${bn ? localizeDigits(`${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`) : `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`}`]]; }
@@ -5271,6 +5463,32 @@ function skyTipText(kind, key) {
     case 'face': return [L('Astrolabe', 'আসট্রোলেব'), L('Live sky for your location', 'আপনার অবস্থানের সরাসরি আকাশ'), []];
     default: return null;
   }
+}
+/* [patch1 v4.1.0] The 24-hour time ring: the arc and the tip dot follow the clock every second. */
+function paintDayRing(now) {
+  const ring = avEl('skyMater')?.querySelector('.si-day-ring');
+  if (!ring) return;
+  const fr = dayRingFrame(now);
+  const arc = ring.querySelector('.si-day-arc');
+  if (arc && arc.getAttribute('d') !== fr.d) arc.setAttribute('d', fr.d);
+  ring.querySelector('.si-day-tip')?.setAttribute('transform', `translate(${fr.tip.x.toFixed(2)} ${fr.tip.y.toFixed(2)})`);
+  ring.dataset.hours = fr.hours.toFixed(4);
+}
+/** Hover text for the 24-hour time ring: the time now, how much of today has passed and how much is left. */
+function dayRingTip(now) {
+  const bn = lang() === 'bn';
+  const start = startOfDay(now).getTime();
+  const next = startOfDay(new Date(start + 36 * 3600000)).getTime(); // the next local midnight (a 23- or 25-hour day too)
+  const passed = now.getTime() - start, left = next - now.getTime();
+  const hmOf = m => { const h = Math.floor(m / 60), r = m % 60; return bn ? `${localizeDigits(h)} ঘণ্টা ${localizeDigits(r)} মিনিট` : `${h} h ${r} min`; };
+  const passedMin = Math.max(0, Math.floor(passed / 60000)), totalMin = Math.round((next - start) / 60000); // passed + left = the whole day
+  const hm = ms => hmOf(ms === passed ? passedMin : Math.max(0, totalMin - passedMin));
+  const pct = Math.min(100, Math.max(0, Math.floor(passed / (next - start) * 100)));
+  const time = formatClock(now, { lang: lang(), clock: state.clock, seconds: true });
+  return [bn ? '২৪ ঘণ্টার সময়' : '24-hour time', bn ? `এখন ${time}` : `Now ${time}`, [
+    bn ? `আজ পেরিয়েছে ${hm(passed)} (${localizeDigits(pct)}%)` : `Passed today: ${hm(passed)} (${pct}%)`,
+    bn ? `মধ্যরাত পর্যন্ত বাকি ${hm(left)}` : `Left until midnight: ${hm(left)}`
+  ]];
 }
 function showSkyTip(target) {
   if (!siTipEl) return;
@@ -5370,7 +5588,7 @@ function applyAstroMirror() {
 
 /* Named star pointers (large sizes only): kept upright on screen whatever the turn of the instrument or the flip. */
 function placeStarLabels() {
-  if (!avDetailed) return;
+  // [patch1 v4.1.0] placed at every size (they were left unplaced, and so mirrored, on the home card when flipped)
   const group = avEl('avStarLabels');
   if (!group || !avStarList.length) return;
   const rete = localSiderealDegrees(new Date(), state.lon) * Math.PI / 180;
@@ -6118,6 +6336,7 @@ function init() {
   if (tickSoundToggle) tickSoundToggle.addEventListener('change', event => { state.tickSound = event.target.checked; save(); });
   $('uiFontSelect').addEventListener('change', event => { state.font = sanitizeFont(event.target.value); save(); applyUiFont(); });
   $('clockFormatSelect').addEventListener('change', event => { state.clock = sanitizeClockFormat(event.target.value); save(); render(); updateClock(); });
+  $('tempUnitSelect')?.addEventListener('change', event => { state.tempUnit = sanitizeTempUnit(event.target.value); save(); renderWeather(true); }); // [patch1 v4.1.0] converts the saved readings; no new request
   const changeProfile = patch => {
     state.profile = sanitizeProfile({ ...state.profile, ...patch });
     save();
@@ -6282,6 +6501,7 @@ function init() {
     for (const key of ['profile', 'language', 'theme', 'clock', 'notifications', 'reminders', 'preReminders', 'adjustments', 'sections', 'cards', 'recognitionPace', 'showRewardText', 'lat', 'lon', 'place', 'lockWatermark']) {
       if (key in clean) state[key] = clean[key];
     }
+    state.tempUnit = sanitizeTempUnit(state.tempUnit); // [patch1 v4.1.0]
     Object.assign(state, settingsFromBackup(clean)); // v3.0.3: progress-line switch and Hijri adjustment (defaults when absent)
     // v3.0.5: the single font; a backup from v3.0.4 or older carries uiFont (and maybe enFont) instead
     if ('font' in clean || 'uiFont' in clean || 'enFont' in clean) state.font = migrateFont({ language: state.language, ...clean });

@@ -1,6 +1,8 @@
-/* v4.1.0: Venus, Mars, Jupiter and Saturn for the astrolabe, from the JPL approximate Keplerian elements
-   (Standish, valid 1800–2050; error well under a degree, far below what the instrument can show). Pure maths, no network. */
+/* v4.1.0: Venus, Mars, Jupiter and Saturn for the astrolabe. [patch1 v4.1.0] From the bundled JPL DE442S kernel (the
+   same file as the Sun and Moon) once it is loaded; until then, and outside the kernel's span, from the JPL approximate
+   Keplerian elements (Standish, valid 1800–2050; error well under a degree). No network. */
 import { julianDay } from './sky.js';
+import { precisePlanetEquatorial } from './moon-engine.js';
 
 const RAD = Math.PI / 180;
 const norm = d => ((d % 360) + 360) % 360;
@@ -23,14 +25,20 @@ function helio(name, T) {
   const cw = Math.cos(wp), sw = Math.sin(wp), cO = Math.cos(O), sO = Math.sin(O), cI = Math.cos(I), sI = Math.sin(I);
   return [(cw * cO - sw * sO * cI) * xp + (-sw * cO - cw * sO * cI) * yp, (cw * sO + sw * cO * cI) * xp + (-sw * sO + cw * cO * cI) * yp, sw * sI * xp + cw * sI * yp];
 }
-/** Geocentric right ascension / declination (degrees) and distance (AU) of a planet at `date`. */
+/** Geocentric right ascension / declination (degrees, J2000) and distance (AU) of a planet at `date`: the kernel when
+ *  loaded, otherwise the Keplerian fallback (source tells which). */
 export function planetEquatorial(name, date) {
+  const precise = precisePlanetEquatorial(name, date);
+  return precise || keplerPlanetEquatorial(name, date);
+}
+/** The Keplerian fallback (used only while the kernel is not loaded). */
+export function keplerPlanetEquatorial(name, date) {
   const T = (julianDay(date) - 2451545) / 36525;
   const E0 = helio('earth', T), p = helio(name, T);
   const g = [p[0] - E0[0], p[1] - E0[1], p[2] - E0[2]];
   const eps = 23.43928 * RAD;
   const x = g[0], y = g[1] * Math.cos(eps) - g[2] * Math.sin(eps), z = g[1] * Math.sin(eps) + g[2] * Math.cos(eps);
-  return { ra: norm(Math.atan2(y, x) / RAD), dec: Math.atan2(z, Math.hypot(x, y)) / RAD, dist: Math.hypot(...g) };
+  return { ra: norm(Math.atan2(y, x) / RAD), dec: Math.atan2(z, Math.hypot(x, y)) / RAD, dist: Math.hypot(...g), source: 'kepler' };
 }
 /** Altitude and azimuth (degrees, azimuth from north through east) for a given local sidereal angle. */
 export function altAzOf(ra, dec, lst, lat) {

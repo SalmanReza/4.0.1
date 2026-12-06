@@ -2454,3 +2454,37 @@ body .astro-tools .astro-tool[aria-pressed="true"]::before { border-style: solid
 @media (max-width: 680px) { body .week-day { padding-left: .2rem; padding-right: .2rem; } }
 /* [v4.1.0] sweep: small muted lines on the countdown page measured 2.9:1 in light themes with thin fonts (Plex, Kalpurush); a darker muted keeps them ≥3:1 */
 body[data-mode="light"] #countdownView .ref-rakahs, body[data-mode="light"] #countdownView .muted { color: color-mix(in srgb, var(--muted) 62%, var(--text) 38%); }
+
+/* [patch1 v4.1.0] Bangla: the location card buttons were drawn at 0.625rem, too small for Bangla letters */
+html[lang="bn"] body .location-settings #saveLocation, html[lang="bn"] body .location-settings #parseMapLink { font-size: .74rem; }
+/* [patch1 v4.1.0] the second: a glowing dot on the innermost track with a one-second trail fading out behind it */
+.ring-clock-svg .rc-second .rc-arc { stroke: url(#rcSecTrail); stroke-linecap: butt; }
+.ring-clock-svg .rc-trail-tail { stop-color: var(--rc-second); stop-opacity: 0; }
+.ring-clock-svg .rc-trail-head { stop-color: var(--rc-second); stop-opacity: .95; }
+/* [patch1 v4.1.0] event countdown page: the state line ("Fajr begins in:" / "Fajr remaining:") sits above the countdown */
+body #countdownView .countdown-focus .cf-centre .countdown-description { margin: 0 0 .5rem; }
+body #countdownView #bestNote[hidden] { display: none; }
+/* [patch1 v4.1.0] progress figure: the Hillah ring is red with black stripes drawn as dashes straight across the ring
+   (crisp at every size), the same colours as before */
+.pf.pf-v307 .pf-seg.voluntary { stroke: #B3122E; }
+.pf.pf-v307 .pf-stripe { fill: none; stroke: #141414; stroke-linecap: butt; }
+/* [patch1 v4.1.0] expanded clock page: the cards below the weather panel sit the same distance below it as the weather
+   panel sits below the clock (at every width, stacked or not) */
+body #timeView > .clock-page-cards { margin-top: max(.7rem, var(--fold-gap, .6rem)); } /* same as the collapsed clock-to-weather gap */
+/* [patch1 v4.1.0] astrolabe: the 24-hour time ring (in place of the live arc ring): an even track, the day so far in the
+   theme accent from midnight, and a glowing tip dot, like the clock rings */
+.si-day-track { stroke: var(--si-gauge-track); pointer-events: stroke; }
+.si-day-arc { stroke: var(--si-accent-text); pointer-events: stroke; }
+.si-day-tip-glow { fill: var(--si-accent-text); opacity: .4; }
+.si-day-tip-dot { fill: var(--si-accent-text); stroke: var(--si-face, transparent); stroke-width: .5; }
+.si-day-hit { stroke: transparent; pointer-events: stroke; }
+/* [patch1 v4.1.0] narrow astrolabe card (phone width): the spaced-out "ASTROLABE" title was wider than its column and
+   pushed the title and the sky line against the card's edge; tighter spacing keeps it inside (Bangla already fits) */
+@container (max-width: 28rem) {
+  html:not([lang="bn"]) body .instrument-row > .sky-panel .astro-top .sky-observatory-title { letter-spacing: .04em; font-size: .64rem; }
+}
+/* [patch1 v4.1.0] narrow weather panel: the small capitals tile labels ("HUMIDITY" in the wider fonts) broke inside the
+   word; without the extra letter spacing and a touch smaller they stay whole */
+@container (max-width: 26rem) {
+  html:not([lang="bn"]) body .weather-pane .wx-tile-label { letter-spacing: 0; font-size: .6rem; overflow-wrap: break-word; }
+}

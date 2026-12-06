@@ -97,7 +97,11 @@ test('I no internet: no network API anywhere in the app code except the same-ori
   walk(srcDir);
   const hits = files.filter(p => NET.test(fs.readFileSync(p, 'utf8')));
   // [changed in v4.1.0: the approved weather feature adds one fetch in app.js (Open-Meteo, via weather.js's URL); nothing else talks to the network]
-  assert.deepEqual(hits.map(p => path.relative(srcDir, p).split(path.sep).join('/')).sort(), ['app.js', 'moon-engine.js']);
+  // [changed in patch1 v4.1.0: kernel-worker.js reads the same two same-origin kernel parts off the main thread]
+  assert.deepEqual(hits.map(p => path.relative(srcDir, p).split(path.sep).join('/')).sort(), ['app.js', 'kernel-worker.js', 'moon-engine.js']);
+  const kw = readText('../src/kernel-worker.js', import.meta.url);
+  assert.equal((kw.match(/fetch\(/g) || []).length, 1);
+  assert.doesNotMatch(kw, /https?:/);
   assert.equal((app.match(/\bfetch\(/g) || []).length, 1);
   assert.match(app, /const url = weatherUrl\(/);
   const engine = readText('../src/moon-engine.js', import.meta.url);

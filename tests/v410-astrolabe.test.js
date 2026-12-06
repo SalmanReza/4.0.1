@@ -12,7 +12,7 @@ const html = readText('../index.html', import.meta.url);
 const THEMES = [...app.matchAll(/\['([^']+)', '(dark|light)', '(#[0-9a-f]{6})', '(#[0-9a-f]{6})', '(#[0-9a-f]{6})'\]/g)].map(m => [m[1], m[2], m[3], m[4], m[5]]);
 const NOW = new Date('2026-12-06T19:30:00+06:00');
 
-test('four outer rings in order outside the plate: ecliptic, 24-hour, compass, live arc ring', () => {
+test('four outer rings in order outside the plate: ecliptic, 24-hour, compass, [changed in patch1 v4.1.0] 24-hour time ring', () => {
   assert.ok(SI.plate < SI.ecl0 && SI.ecl1 < SI.hour0 && SI.hourNum < SI.comp0 && SI.compNum < SI.live && SI.live < SI.rim);
   const rings = siRingsMarkup('en');
   for (let d = 0; d < 360; d += 10) assert.match(rings, new RegExp(`>${d}</text>`), `compass ${d}`);
@@ -36,7 +36,7 @@ test('corner readouts: Sun, Moon, Twilight, Moon age — round, inside the frame
 
 test('hover info on every part, in both languages', () => {
   const all = siRingsMarkup('bn') + siPlateMarkup(23.81, 'bn') + siReteMarkup() + siOverlayMarkup('bn') + siSunMarkup() + siMoonMarkup(6) + PLANETS.map(p => siPlanetMarkup(p, p)).join('');
-  for (const kind of ['face', 'live', 'compass', 'hours', 'ground', 'sky', 'altitude', 'azimuth', 'circle', 'twilightLine', 'meridian', 'horizon', 'cardinal', 'noon', 'midnight', 'ecliptic', 'constellation', 'star', 'eclipticRing', 'planet', 'readout', 'sun', 'moon']) {
+  for (const kind of ['face', /* [changed in patch1 v4.1.0: the live arc ring became the 24-hour time ring] */ 'dayRing', 'compass', 'hours', 'ground', 'sky', 'altitude', 'azimuth', 'circle', 'twilightLine', 'meridian', 'horizon', 'cardinal', 'noon', 'midnight', 'ecliptic', 'constellation', 'star', 'eclipticRing', 'planet', 'readout', 'sun', 'moon']) {
     assert.match(all, new RegExp(`data-tip="${kind}"`), kind);
     assert.match(app, new RegExp(`case '${kind}'`), `tip text for ${kind}`);
   }
