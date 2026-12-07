@@ -4148,6 +4148,8 @@ function moveInstrumentsToAstroPage() {
   $('topbarClock').append($('analogClockButton'));
   $('topbarClock').append(document.querySelector('.clock-readout'));
   $('liveClock').tabIndex = 0; // v4.1.0: the digital readout is shown only here (the ring clock is small in the top bar)
+  // [patch1] the day's weather sits beside the clock in the top-bar card (moved back by leaveClockPage)
+  if ($('weatherPane')) { $('topbarClock').append($('weatherPane')); renderWeather(true); }
 }
 
 function openAstroView() {
