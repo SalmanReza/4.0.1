@@ -2553,3 +2553,23 @@ body.astro-expanded .topbar-clock #weatherPane .wx-tile { padding: .1rem .3rem; 
 }
 /* patch1 fix: gap between the top card (clock / astrolabe) and the top bar's line = the clock-to-weather gap (.6rem) */
 body.astro-expanded .topbar, body.clock-expanded .topbar { padding-top: .6rem; padding-bottom: .6rem; height: auto; }
+/* patch1 fix: the top-bar astrolabe card and clock-weather card take their colours from the active theme (all 20 themes, light and dark) */
+body.clock-expanded .topbar-astro > .sky-panel.astro-card,
+body[data-mode].clock-expanded .topbar-astro > .sky-panel.astro-card,
+body.astro-expanded .topbar-clock,
+body[data-mode].astro-expanded .topbar-clock {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 10%, var(--surface2)), color-mix(in srgb, var(--accent) 4%, var(--surface)));
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 10%, transparent), 0 .35rem .8rem rgba(0,0,0,.22);
+}
+/* patch1 fix: home-page astrolabe and clock-weather cards (and their expanded pages) follow the active theme too */
+body .instrument-row > .sky-panel.astro-card,
+body[data-mode] .instrument-row > .sky-panel.astro-card,
+body .instrument-row > .clock-card,
+body[data-mode] .instrument-row > .clock-card,
+body.clock-expanded .clock-big-slot,
+body[data-mode].clock-expanded .clock-big-slot {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 10%, var(--surface2)), color-mix(in srgb, var(--accent) 4%, var(--surface)));
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 10%, transparent), 0 .35rem .8rem rgba(0,0,0,.22);
+}
