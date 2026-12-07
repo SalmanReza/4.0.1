@@ -112,10 +112,18 @@ export function findTown(lat, lon, towns, { radiusKm = TOWN_RADIUS_KM, nearestMa
 }
 
 /** "near Savar, BD" / "Savar, BD-এর কাছে" (the town name stays in English in Bangla mode). */
+const BN_TOWNS = { Dhaka: 'ঢাকা', Savar: 'সাভার', Gazipur: 'গাজীপুর', Narayanganj: 'নারায়ণগঞ্জ', Tongi: 'টঙ্গী', Keraniganj: 'কেরানীগঞ্জ', Chittagong: 'চট্টগ্রাম', Chattogram: 'চট্টগ্রাম', Khulna: 'খুলনা', Rajshahi: 'রাজশাহী', Sylhet: 'সিলেট', Barisal: 'বরিশাল', Barishal: 'বরিশাল', Rangpur: 'রংপুর', Mymensingh: 'ময়মনসিংহ', Comilla: 'কুমিল্লা', Cumilla: 'কুমিল্লা', Bogra: 'বগুড়া', Bogura: 'বগুড়া', Jessore: 'যশোর', Jashore: 'যশোর', "Cox's Bazar": 'কক্সবাজার', Dinajpur: 'দিনাজপুর', Tangail: 'টাঙ্গাইল', Narsingdi: 'নরসিংদী', Faridpur: 'ফরিদপুর', Pabna: 'পাবনা', Kushtia: 'কুষ্টিয়া', Noakhali: 'নোয়াখালী', Feni: 'ফেনী', Brahmanbaria: 'ব্রাহ্মণবাড়িয়া', Jamalpur: 'জামালপুর', Sirajganj: 'সিরাজগঞ্জ', Manikganj: 'মানিকগঞ্জ', Munshiganj: 'মুন্সীগঞ্জ', Dhamrai: 'ধামরাই', Ashulia: 'আশুলিয়া', Kaliakair: 'কালিয়াকৈর', Narail: 'নড়াইল', Satkhira: 'সাতক্ষীরা', Bagerhat: 'বাগেরহাট', Patuakhali: 'পটুয়াখালী', Bhola: 'ভোলা', Chandpur: 'চাঁদপুর', Lakshmipur: 'লক্ষ্মীপুর', Habiganj: 'হবিগঞ্জ', Moulvibazar: 'মৌলভীবাজার', Sunamganj: 'সুনামগঞ্জ', Kishoreganj: 'কিশোরগঞ্জ', Netrokona: 'নেত্রকোণা', Sherpur: 'শেরপুর', Gaibandha: 'গাইবান্ধা', Kurigram: 'কুড়িগ্রাম', Lalmonirhat: 'লালমনিরহাট', Nilphamari: 'নীলফামারী', Thakurgaon: 'ঠাকুরগাঁও', Panchagarh: 'পঞ্চগড়', Naogaon: 'নওগাঁ', Natore: 'নাটোর', Joypurhat: 'জয়পুরহাট', 'Chapai Nawabganj': 'চাঁপাইনবাবগঞ্জ', Meherpur: 'মেহেরপুর', Chuadanga: 'চুয়াডাঙ্গা', Jhenaidah: 'ঝিনাইদহ', Magura: 'মাগুরা', Rajbari: 'রাজবাড়ী', Gopalganj: 'গোপালগঞ্জ', Madaripur: 'মাদারীপুর', Shariatpur: 'শরীয়তপুর', Pirojpur: 'পিরোজপুর', Jhalokati: 'ঝালকাঠি', Barguna: 'বরগুনা', Rangamati: 'রাঙামাটি', Bandarban: 'বান্দরবান', Khagrachhari: 'খাগড়াছড়ি' };
 export function townLine(town, lang = 'en') {
   if (!town || !town.name) return '';
+  if (lang === 'bn') {
+    // [patch1] Bangla place line: known Bangladesh towns in Bangla script, country name via Intl in Bangla
+    const nm = BN_TOWNS[town.name] || town.name;
+    let cn = town.cc || '';
+    try { if (cn) cn = new Intl.DisplayNames(['bn'], { type: 'region' }).of(cn) || cn; } catch { /* keep code */ }
+    return `${cn ? `${nm}, ${cn}` : nm}-এর কাছে`;
+  }
   const label = town.cc ? `${town.name}, ${town.cc}` : town.name;
-  return lang === 'bn' ? `${label}-এর কাছে` : `near ${label}`;
+  return `near ${label}`;
 }
 
 function norm(s) {
