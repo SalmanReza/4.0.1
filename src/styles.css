@@ -2551,3 +2551,5 @@ body.astro-expanded .topbar-clock #weatherPane .wx-tile { padding: .1rem .3rem; 
   body.astro-expanded .topbar-clock { height: auto; min-height: 0; }
   body.astro-expanded .topbar-clock .analog-clock.ring-clock { height: 6.6rem; max-height: none; }
 }
+/* patch1 fix: gap between the top card (clock / astrolabe) and the top bar's line = the clock-to-weather gap (.6rem) */
+body.astro-expanded .topbar, body.clock-expanded .topbar { padding-top: .6rem; padding-bottom: .6rem; height: auto; }
