@@ -2495,3 +2495,10 @@ body.astro-expanded .topbar-clock .ring-clock #clockCentre { display: revert; }
 body.astro-expanded .topbar-clock .ring-clock .rc-label,
 body.astro-expanded .topbar-clock .ring-clock .rc-leader { display: revert; }
 body.astro-expanded .topbar-clock:has(.ring-clock) .clock-readout { display: none; }
+/* patch1 fix: top-bar clock sits at the exact horizontal centre of the window */
+@media (min-width: 901px) {
+  body.astro-expanded .topbar { position: relative; }
+  body.astro-expanded .topbar-clock { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); flex: 0 0 auto; justify-content: center; pointer-events: none; }
+  body.astro-expanded .topbar-clock .analog-clock { pointer-events: auto; }
+  body.astro-expanded .topbar { min-height: calc(clamp(8.5rem, 19vh, 11.5rem) + .6rem); }
+}
