@@ -2525,3 +2525,29 @@ body.astro-expanded .topbar-clock:has(.ring-clock) .clock-readout { display: non
   body.astro-expanded .topbar-clock #weatherPane .wx-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .25rem .6rem; }
 }
 @media (max-width: 900px) { body.astro-expanded .topbar-clock #weatherPane { display: none; } }
+/* patch1 fix (final): the clock card on the expanded astrolabe page follows the exact sizing of the astrolabe card on the expanded clock page */
+body.astro-expanded .topbar { align-items: center; gap: .8rem; flex-wrap: nowrap; min-height: var(--topbar-h, 3rem); }
+body.astro-expanded .topbar-clock { position: static; left: auto; top: auto; transform: none; pointer-events: auto; display: flex; flex: 0 1 46rem; justify-content: flex-start; align-items: center; align-self: center; min-width: 0; height: clamp(6.4rem, 17vh, 9.5rem); margin-inline: auto; padding: .3rem .6rem; gap: .7rem; border-radius: .9rem; overflow: hidden;
+  background: linear-gradient(160deg, color-mix(in srgb, #15203a 55%, var(--surface)), color-mix(in srgb, #0c1528 70%, var(--surface)));
+  border: 1px solid color-mix(in srgb, #8a93a8 35%, var(--line));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 .35rem .8rem rgba(0,0,0,.28); }
+body[data-mode="light"].astro-expanded .topbar-clock { background: linear-gradient(160deg, #fffdf7, #f3eee0); border: 1px solid color-mix(in srgb, #3a4a6e 28%, var(--line)); box-shadow: inset 0 1px 0 #fff, 0 .3rem .7rem rgba(20,28,48,.12); }
+body.astro-expanded .topbar-clock .analog-clock.ring-clock { --rc-top: auto; height: calc(100% - .2rem); width: auto; aspect-ratio: 1.7 / 1; max-height: 100%; flex: 0 0 auto; border-radius: .7rem; }
+body.astro-expanded .topbar-clock .ring-clock #clockCentre,
+body.astro-expanded .topbar-clock .ring-clock .rc-label,
+body.astro-expanded .topbar-clock .ring-clock .rc-leader { display: revert; }
+body.astro-expanded .topbar-clock:has(.ring-clock) .clock-readout { display: none; }
+body.astro-expanded .topbar-clock #weatherPane { display: block; flex: 1 1 auto; min-width: 0; max-width: none; height: 100%; overflow: hidden; margin: 0; padding: 0 0 0 .7rem; border: 0; border-left: 1px solid var(--line); background: none; box-shadow: none; font-size: .78rem; }
+body.astro-expanded .topbar-clock #weatherPane .wx-hours { display: none; }
+body.astro-expanded .topbar-clock #weatherPane .wx-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .15rem .5rem; }
+body.astro-expanded .topbar-clock #weatherPane .wx-tile { padding: .1rem .3rem; }
+@media (max-width: 900px) {
+  body.astro-expanded .topbar { flex-wrap: wrap; height: auto; }
+  body.astro-expanded .topbar-clock { order: 3; flex: 1 1 100%; height: auto; min-height: 7rem; }
+  body.astro-expanded .topbar-clock #weatherPane { display: block; height: auto; }
+  body.astro-expanded .topbar .coord-card { max-width: 100%; }
+}
+@media (max-width: 700px) {
+  body.astro-expanded .topbar-clock { height: auto; min-height: 0; }
+  body.astro-expanded .topbar-clock .analog-clock.ring-clock { height: 6.6rem; max-height: none; }
+}
